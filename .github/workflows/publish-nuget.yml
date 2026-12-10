@@ -50,6 +50,10 @@ jobs:
           name: packages
           path: dist
       - name: Load the bundled library through a PackageReference
+        env:
+          # A serial of your own keeps the smoke tests off the demo serial's small daily quota.
+          EDIFABRIC_SERIAL: ${{ secrets.EDIFABRIC_SERIAL }}
+          EDIFABRIC_SAMPLES: ${{ github.workspace }}/EdiFabricNativeExample
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' EdiFabric.Native.X12/EdiFabric.Native.X12.csproj | head -n 1)
           smoke="$RUNNER_TEMP/smoke"

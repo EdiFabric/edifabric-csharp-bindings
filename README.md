@@ -170,11 +170,66 @@ foreach (var segment in EdiFabricX12.EnumerateMerge(result.Transactions))
 
 Both wrap the underlying `StartSplit`/`Split`/`GetResult` and
 `StartMerge`/`Merge`/`GetResult` sequences, which you can also drive directly.
+There is one of each per process; to split or merge several files at once, use sessions.
+
+### Sessions (Native 2.0.0)
+
+A session is a split or a merge of its own, so any number can run at once, on different threads.
+Use each session from one thread at a time, and dispose it:
+
+```csharp
+using (var session = EdiFabricX12.OpenSplit(edi, ParseMode.Json, config))
+{
+    foreach (var part in session)
+        Handle(Encoding.UTF8.GetString(part.Payload));
+}
+
+using var merge = EdiFabricX12.OpenMerge(result.Transactions);
+foreach (var segment in merge)
+    output.Write(segment);
+```
+
+`OpenMergeWithModels` merges by the models, as `BuildWithModels` builds.
+
+### Streaming the parse output (Native 2.0.0)
+
+`Parse` returns the whole output. `ParseStream` writes it to a `Stream`, or gives it to a handler, as
+it's made, so a large file's JSON is never held in memory:
+
+```csharp
+using var file = File.Create("claims.json");
+var written = EdiFabricX12.ParseStream(edi, file, ParseMode.JsonValidate);   // written.Length, written.Offset
+```
+
+An exception thrown by the stream or the handler stops the parse and is thrown again by `ParseStream`.
+
+### Models by value (Native 2.0.0)
+
+`AddModel` adds a model's JSON as well as, or instead of, the map. A parse or split looks in the models
+added first, then in the map:
+
+```csharp
+EdiFabricX12.AddModel(File.ReadAllBytes("model837P.json"));                  // under each message's keys
+EdiFabricX12.AddModel(File.ReadAllBytes("acme-850.json"), "850:004010:ACME"); // under a key of your own
+EdiFabricX12.RemoveModel("850:004010:ACME");
+EdiFabricX12.ClearModels();
+```
 
 ### Building EDI
 
 ```csharp
 var edi = EdiFabricX12.Build(result.Transactions, postfix: "\r\n");   // null for compact output
+```
+
+### Numbers as JSON numbers (Native 2.0.0)
+
+With `{"json": {"typed_numbers": true}}` in the config, `Parse` writes the R and Nn elements as JSON
+numbers instead of strings; an Nn has its decimals implied, so `16000` in an N2 is `160.00`. Build such JSON
+with `BuildWithModels`, which builds by the model of each transaction:
+
+```csharp
+var typed = EdiFabricX12.Parse(edi, ParseMode.Json, """{ "json": { "typed_numbers": true } }""");
+var x12 = EdiFabricX12.BuildWithModels(typed.Transactions, postfix: "\r\n");
 ```
 
 ## API reference
@@ -185,7 +240,8 @@ Conventions used by every function:
 - Inputs are UTF‑8 `byte*` + `int length`.
 - Output functions use **grow-and-retry**: if the buffer is too small the call
   returns `1` (`InsufficientCapacity`) and writes the required size into the
-  length out-parameter; reallocate and call again.
+  length out-parameter; reallocate and call again. `parse` keeps the output that
+  didn't fit, so the second call only copies it: the wrappers ask for the size first.
 - Exceptions never cross the boundary.
 
 Every wrapper throws `EdiFabricException` when the native call returns a
@@ -197,6 +253,9 @@ non-zero status. Buffer growth (`InsufficientCapacity`) is retried automatically
 | Lifecycle | `InitLogger`, `ShutdownLogger`, `ClearCache` |
 | Licensing | `EnsureToken`, `GetAppVersion`, `GetToken`, `ValidateToken`, `SetToken`, `GetTokenExpiration`, `GetTokenExpirationTicks`, `SetSerial` |
 | Model map | `SetMap` |
+| Models by value (2.0.0) | `AddModel`, `RemoveModel`, `ClearModels`, `CountModels` |
+| Processing (2.0.0) | `ParseStream`, `BuildWithModels` |
+| Sessions (2.0.0) | `OpenSplit`, `OpenMerge`, `OpenMergeWithModels`, `SplitSession`, `MergeSession` |
 | Processing | `Parse`, `StartSplit`, `Split`, `Build`, `StartMerge`, `Merge`, `GetResult` |
 | Errors | `GetError`, `FreeError`, `Check` |
 | Wrappers | `EnumerateSplit`, `EnumerateMerge` |
@@ -369,10 +428,14 @@ The easiest way to get the splitter configuration is to select the copy button n
 
 ## Threading
 
-The library holds process-global state (model map, active split reader, active
-merge writer, last result, license) behind an internal lock. `Parse` and `Build`
-are independent per call, but each split or merge sequence must run to completion
-without another split or merge interleaving from a different thread.
+- `Parse`, `ParseStream`, `Build`, `BuildWithModels` and sessions can run on several threads at once, for
+  different files. The models (`SetMap`, `AddModel`) are shared.
+- Use each session from one thread at a time.
+- `StartSplit`/`Split`, `StartMerge`/`Merge` and `GetResult` are one split and one merge for the process:
+  don't interleave them across threads. Use sessions instead.
+- Changing the models while files are parsed is safe: a parse uses the models as they were when it looked
+  them up.
+- `ClearCache` forgets the license and the models and closes the sessions: call it when nothing else is running.
 
 ## Error codes
 
@@ -397,7 +460,7 @@ if you wish to continue.
 | 612 | The logger failed to log |
 | 613 | The map configuration file is invalid |
 | 614 | The output capacity must be positive |
-| 615 | Models map must be set before parsing or splitting |
+| 615 | Models map must be set, or models added, before parsing or splitting |
 | 616 | Mode must be any of: 1 - Parse, 2 - Parse and Validate, 3 - Parse and Validate and Acknowledge |
 | 617 | Parser failed. Contact support@edifabric.com and include a sample project/file to reproduce the issue |
 | 618 | Validation failed. Contact support@edifabric.com and include a sample project/file to reproduce the issue |
@@ -423,6 +486,10 @@ if you wish to continue.
 | 638 | The operation is not supported by your license |
 | 639 | Community daily quota exceeded. Your license has reached its daily call limit. Upgrade your plan at edifabric.com to continue |
 | 640 | The license server can't be reached and no valid token is cached. Check the internet connection, firewall and proxy settings, and try again. Contact support@edifabric.com if this continues |
+| 641 | The model isn't Native JSON, or has no transaction to map it by and no key was given. Enable logging for additional details |
+| 642 | No model was added with this key |
+| 643 | No session is open with this handle: it was closed, or cleared with `clear_cache` |
+| 644 | The output callback returned other than 0, so the parse was stopped |
 
 ## Troubleshooting
 

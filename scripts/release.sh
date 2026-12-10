@@ -40,6 +40,7 @@ echo "$package: all four libraries bundled"
 smoke=$(mktemp -d)
 trap 'rm -rf "$smoke"' EXIT
 cp scripts/smoke-test/SmokeTest.csproj scripts/smoke-test/Program.cs "$smoke"
+export EDIFABRIC_SAMPLES="$root/EdiFabricNativeExample"
 (
     cd "$smoke"
     dotnet restore --source "$root/dist" --packages "$smoke/packages" -p:EdiFabricVersion="$version"

@@ -149,6 +149,60 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, EntryPoint = "get_result", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int GetResult(byte* buffer, int bufferSize);
 
+    /* Models by value (2.0.0) */
+
+    [DllImport(LibraryName, EntryPoint = "add_model", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int AddModel(byte* key, int keyLength, byte* model, int modelLength);
+
+    [DllImport(LibraryName, EntryPoint = "remove_model", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int RemoveModel(byte* key, int keyLength);
+
+    [DllImport(LibraryName, EntryPoint = "clear_models", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ClearModels();
+
+    [DllImport(LibraryName, EntryPoint = "count_models", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int CountModels();
+
+    /* Build by the models, streaming parse (2.0.0) */
+
+    [DllImport(LibraryName, EntryPoint = "build_with_models", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int BuildWithModels(
+        byte* input, int inputLength,
+        byte* postfix,
+        byte* model, int modelLength,
+        byte* output, int outputCapacity, int* outputLength);
+
+    [DllImport(LibraryName, EntryPoint = "parse_stream", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int ParseStream(
+        byte* input, int inputLength,
+        int mode,
+        byte* config, int configLength,
+        delegate* unmanaged[Cdecl]<byte*, int, void*, int> write, void* state,
+        long* outputLength, long* outputOffset);
+
+    /* Sessions (2.0.0) */
+
+    [DllImport(LibraryName, EntryPoint = "split_open", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int SplitOpen(byte* input, int inputLength, int mode, byte* config, int configLength, long* session);
+
+    [DllImport(LibraryName, EntryPoint = "split_next", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int SplitNext(long session, int* resultSize, int* resultOffset, byte* last);
+
+    [DllImport(LibraryName, EntryPoint = "merge_open", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int MergeOpen(byte* input, int inputLength, long* session);
+
+    [DllImport(LibraryName, EntryPoint = "merge_open_with_models", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int MergeOpenWithModels(byte* input, int inputLength, byte* model, int modelLength, long* session);
+
+    [DllImport(LibraryName, EntryPoint = "merge_next", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int MergeNext(long session, int* resultSize);
+
+    [DllImport(LibraryName, EntryPoint = "session_result", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int SessionResult(long session, byte* buffer, int bufferSize);
+
+    [DllImport(LibraryName, EntryPoint = "session_close", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int SessionClose(long session);
+
     /* Error messages */
 
     [DllImport(LibraryName, EntryPoint = "get_error", CallingConvention = CallingConvention.Cdecl)]

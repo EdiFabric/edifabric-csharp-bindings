@@ -39,7 +39,10 @@ version is uploaded there.
 3. GitHub: create the environment `nuget` (**Settings > Environments**), optionally with required
    reviewers, and add the environment secret `NUGET_USER` with the nuget.org profile name of the
    account from step 1 (the user name, not the email address).
-4. For pushing from your machine only: create an API key (**API Keys > Create**, scope **Push new
+4. Add a repository secret `EDIFABRIC_SERIAL` (**Settings > Secrets and variables > Actions**) with a
+   Developer or Enterprise serial. The smoke tests parse on every platform, and the demo serial's daily quota
+   (error 639) runs out quickly. Without the secret they fall back to the demo serial.
+5. For pushing from your machine only: create an API key (**API Keys > Create**, scope **Push new
    packages and package versions**, glob `EdiFabric.Native.X12`) and set it in `NUGET_API_KEY`.
 
 ## Release

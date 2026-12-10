@@ -47,6 +47,7 @@ $smoke = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory $smoke | Out-Null
 try {
     Copy-Item scripts/smoke-test/SmokeTest.csproj, scripts/smoke-test/Program.cs $smoke
+    $env:EDIFABRIC_SAMPLES = Join-Path $root "EdiFabricNativeExample"
     Push-Location $smoke
     try {
         Invoke-Checked dotnet restore --source "$root/dist" --packages "$smoke/packages" "-p:EdiFabricVersion=$version"

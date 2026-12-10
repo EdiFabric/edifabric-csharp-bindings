@@ -51,6 +51,14 @@ internal static class Program
             DemoMerge(transactions);
             DemoEnumerators(transactions);
 
+            // Native 2.0.0
+            DemoModels();
+            var typed = DemoTypedNumbers();
+            DemoParseStream();
+            DemoSessions(typed);
+            EdiFabricX12.ClearModels();
+            Console.WriteLine("  ClearModels -> the models added are removed; the map stays");
+
             DemoTeardown();
         }
         catch (EdiFabricException exception)
@@ -260,13 +268,90 @@ internal static class Program
         Console.WriteLine($"  EnumerateMerge -> {segments.Count} segments");
     }
 
+    /// <summary>add_model, count_models, remove_model</summary>
+    private static void DemoModels()
+    {
+        Section("Models by value: add_model, count_models, remove_model, clear_models");
+
+        var model = File.ReadAllBytes(Path.Combine(mapDir, "model837P.json"));
+        EdiFabricX12.AddModel(model);
+        Console.WriteLine("  AddModel <- map/model837P.json (no key: added under each message's keys)");
+        EdiFabricX12.AddModel(model, "837:005010X222A1:ACME");
+        Console.WriteLine("  AddModel <- the same model under the key 837:005010X222A1:ACME");
+        Console.WriteLine($"  CountModels -> {EdiFabricX12.CountModels()}");
+        EdiFabricX12.RemoveModel("837:005010X222A1:ACME");
+        Console.WriteLine($"  RemoveModel(837:005010X222A1:ACME) -> CountModels {EdiFabricX12.CountModels()}");
+        try
+        {
+            EdiFabricX12.RemoveModel("850");
+        }
+        catch (EdiFabricException exception)
+        {
+            Console.WriteLine($"  RemoveModel(850) -> {exception.Code} {exception.NativeMessage}");
+        }
+    }
+
+    /// <summary>parse with typed numbers, build_with_models</summary>
+    private static string DemoTypedNumbers()
+    {
+        Section("Typed numbers: parse with json.typed_numbers, build_with_models");
+
+        var config = new JsonObject { ["json"] = new JsonObject { ["typed_numbers"] = true } }.ToJsonString(JsonOptions);
+        var result = EdiFabricX12.Parse(SampleEdi, ParseMode.Json, config);
+        Console.WriteLine($"  R and Nn elements are JSON numbers: {Preview(result.Transactions, 300)}");
+        var edi = EdiFabricX12.BuildWithModels(result.Transactions, Environment.NewLine);
+        Console.WriteLine($"  BuildWithModels -> {edi.Length} bytes of X12, by the model of each transaction");
+        Console.WriteLine(Preview(edi));
+        return result.Transactions;
+    }
+
+    /// <summary>parse_stream</summary>
+    private static void DemoParseStream()
+    {
+        Section("Streaming parse: parse_stream to a file");
+
+        var path = Path.Combine(Path.GetTempPath(), "837p.json");
+        using (var file = File.Create(path))
+        {
+            var written = EdiFabricX12.ParseStream(SampleEdi, file, ParseMode.JsonValidate, BuildParseConfig());
+            Console.WriteLine($"  ParseStream -> {written.Length} bytes written to {path}, validation from offset {written.Offset}");
+        }
+
+        File.Delete(path);
+        var blocks = 0;
+        var streamed = EdiFabricX12.ParseStream(SampleEdi, block => blocks++);
+        Console.WriteLine($"  ParseStream to a handler -> {blocks} blocks, {streamed.Length} bytes");
+    }
+
+    /// <summary>split_open, split_next, merge_open, merge_open_with_models, merge_next, session_result, session_close</summary>
+    private static void DemoSessions(string typed)
+    {
+        Section("Sessions: OpenSplit on two threads, OpenMerge, OpenMergeWithModels");
+
+        var results = new string[2];
+        Parallel.For(0, 2, index =>
+        {
+            using var session = EdiFabricX12.OpenSplit(SampleEdi, ParseMode.Json, BuildSplitConfig());
+            results[index] = string.Join(", ", session.Select(part => part.Payload.Length));
+        });
+        for (var index = 0; index < results.Length; index++)
+            Console.WriteLine($"  OpenSplit on thread {index + 1} -> sizes [{results[index]}]");
+
+        using (var merge = EdiFabricX12.OpenMerge(EdiFabricX12.Parse(SampleEdi).Transactions))
+            Console.WriteLine($"  OpenMerge -> {merge.Count()} segments");
+
+        using var withModels = EdiFabricX12.OpenMergeWithModels(typed);
+        var segments = withModels.ToList();
+        Console.WriteLine($"  OpenMergeWithModels (typed numbers) -> {segments.Count} segments, first {Encoding.UTF8.GetString(segments[0])}");
+    }
+
     /// <summary>clear_cache, shutdown_logger</summary>
     private static void DemoTeardown()
     {
         Section("Teardown: clear_cache, shutdown_logger");
 
         EdiFabricX12.ClearCache();
-        Console.WriteLine("  clear_cache -> map, license, stream state and results reset");
+        Console.WriteLine("  clear_cache -> map, models, license, sessions, stream state and results reset");
 
         EdiFabricX12.ShutdownLogger();
         Console.WriteLine("  shutdown_logger -> logger stopped");

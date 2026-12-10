@@ -62,6 +62,11 @@ public enum EdiFabricErrorCode
     InvalidJson = 637,
     IncorrectLicense = 638,
     LicenseQuotaExceeded = 639,
+    LicenseServerUnreachable = 640,
+    ModelIncorrect = 641,
+    ModelNotFound = 642,
+    SessionNotFound = 643,
+    OutputAborted = 644,
 }
 
 /// <summary>Thrown when a native call returns a non-zero status code.</summary>
@@ -113,7 +118,7 @@ public readonly record struct SplitPart(byte[] Payload, int Offset, bool IsLast)
 /// Managed wrapper over the ediFabric Native X12 C ABI.
 /// Grow-and-retry is handled internally; failures surface as <see cref="EdiFabricException"/>.
 /// </summary>
-public static class EdiFabricX12
+public static partial class EdiFabricX12
 {
     private const int Success = 0;
     private const int InsufficientCapacity = 1;
@@ -159,7 +164,7 @@ public static class EdiFabricX12
     /// <summary>Flushes and stops the logger.</summary>
     public static void ShutdownLogger() => Check(NativeMethods.ShutdownLogger(), "shutdown_logger");
 
-    /// <summary>Resets the model map, stream state, last result, license, and logger.</summary>
+    /// <summary>Resets the model map and added models, stream state and sessions, last result, license, and logger. Call it when nothing else is running.</summary>
     public static void ClearCache() => Check(NativeMethods.ClearCache(), "clear_cache");
 
     /* ------------------------------------------------------------------ */
@@ -284,7 +289,11 @@ public static class EdiFabricX12
     /* Parse, split, build, merge                                          */
     /* ------------------------------------------------------------------ */
 
-    /// <summary>Parses a whole interchange.</summary>
+    /// <summary>
+    /// Parses a whole interchange. With <c>{"json": {"typed_numbers": true}}</c> in the config, the R and Nn
+    /// elements are JSON numbers (build those back with <see cref="BuildWithModels"/>). Without a capacity, the
+    /// library is asked for the output's size first and keeps the output, so the second call only copies it.
+    /// </summary>
     public static ParseResult Parse(string edi, ParseMode mode = ParseMode.Json, string? config = null, int capacity = 0)
         => Parse(Encoding.UTF8.GetBytes(edi), mode, config, capacity);
 
@@ -292,7 +301,25 @@ public static class EdiFabricX12
     public static unsafe ParseResult Parse(ReadOnlySpan<byte> edi, ParseMode mode = ParseMode.Json, string? config = null, int capacity = 0)
     {
         var configBytes = config is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(config);
-        var currentCapacity = capacity > 0 ? capacity : GrowthEstimate(edi.Length);
+        var currentCapacity = capacity;
+        if (capacity <= 0)
+        {
+            int size;
+            int sizeOffset;
+            int sizeRc;
+            fixed (byte* inputPointer = edi)
+            fixed (byte* configPointer = configBytes)
+            {
+                sizeRc = NativeMethods.Parse(
+                    inputPointer, edi.Length, (int)mode, configPointer, configBytes.Length, null, 0, &size, &sizeOffset);
+            }
+
+            if (sizeRc == Success)
+                return new ParseResult(string.Empty, sizeOffset);
+            if (sizeRc != InsufficientCapacity)
+                Check(sizeRc, "parse");
+            currentCapacity = Math.Max(1, size);
+        }
 
         while (true)
         {
@@ -538,11 +565,5 @@ public static class EdiFabricX12
 
         /// <summary>The library file name for the current platform.</summary>
         public static string PlatformFileName => NativeMethods.PlatformFileName;
-    }
-
-    private static int GrowthEstimate(int inputLength)
-    {
-        var estimate = (long)inputLength * 12;
-        return (int)Math.Clamp(estimate, 4096, int.MaxValue);
     }
 }
